@@ -13,3 +13,9 @@ powershell.exe -WindowStyle Hidden -ExecutionPolicy Bypass -File "C:\Users\YourU
 ## Step 2: Run It
 
 Double-click your new RAM Widget shortcut. The blue console window will stay completely hidden, and your floating numbers will appear in the top-left corner of your screen within 2 seconds.
+
+## How to CLOSE
+
+1. Hover over the number and press right click
+OR
+2. Press Left Click over the widget and press Alt+F4
