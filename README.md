@@ -46,10 +46,12 @@ The widget now acts as an interactive mini-dashboard while keeping its ultra-lig
 
 ---
 
-## 🎮 Controls Cheat Sheet
+### Controls Cheat Sheet (Trackpad & Mouse Friendly)
 
 | Action | Trigger |
 | :--- | :--- |
-| **Expand / Collapse Top 3 Apps** | `Left-Click` on the widget |
-| **Adjust Transparency / Exit** | `Right-Click` on the widget |
-| **Launch Silently (No Console Flash)** | Run via shortcut with `-WindowStyle Hidden -ExecutionPolicy Bypass` |
+| **Expand / Collapse Top Processes** | `Left-Click` (or single trackpad tap) on the widget |
+| **Toggle `RAM | CPU` Dual View** | `Right-Click` (two-finger tap) -> **`Show CPU Load`** *(also supports `Middle-Click`)* |
+| **Trim Unused Cached RAM** | `Right-Click` -> **`Trim Unused RAM`** |
+| **Adjust Opacity / Close Widget** | `Right-Click` menu (active settings show a checkmark) |
+
