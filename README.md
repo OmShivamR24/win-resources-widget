@@ -1,57 +1,64 @@
+# 🖥️ Win-Resources-Widget
 
-## Step 1: Create the Shortcut
-
-1. Right-click an empty spot on your Desktop, hover over New, and click Shortcut.
-2. Paste this exact command into the location box (replace YourUsername with your actual Windows account name):
-
-Script : 
-powershell.exe -WindowStyle Hidden -ExecutionPolicy Bypass -File "C:\Users\YourUsername\Desktop\RAM_Monitor.ps1"
-
-3. Click Next, name it RAM Widget, and click Finish.
-
-
-## Step 2: Run It
-
-Double-click your new RAM Widget shortcut. The blue console window will stay completely hidden, and your floating numbers will appear in the top-left corner of your screen within 2 seconds.
-
-## How to CLOSE
-
-1. Hover over the number and press right click
-OR
-2. Press Left Click over the widget and press Alt+F4
-
---------------------------------------------------------------------------------------------------------------
-
-## ✨ Interactive Features (v2.0 Update)
-
-The widget now acts as an interactive mini-dashboard while keeping its ultra-lightweight footprint (~15 MB RAM, near-zero idle CPU).
-
-### 1. Expandable Top 3 RAM Processes
-* **Left-Click** anywhere on the pill (`[^]`) to smoothly expand the card upward and reveal the **Top 3 memory-consuming processes** currently running on your system (measured in MB).
-* **Left-Click** again (`[v]`) to collapse it back into the compact single-line pill.
-* *Performance Note:* Process querying only runs while the card is expanded, ensuring zero extra background overhead during normal use.
-
-### 2. Live Opacity & Quick-Exit Menu
-* **Right-Click** anywhere on the widget to open the quick-settings context menu:
-  * **Opacity: 100% (Solid)** – Full contrast for bright environments
-  * **Opacity: 85% (Balanced)** – Default subtle translucent look
-  * **Opacity: 65% (Glass)** – Blends smoothly into your wallpaper or active windows
-  * **Opacity: 45% (Ghost)** – Minimalist, barely-there overlay
-  * **Close Widget** – Cleanly terminates the widget without needing Task Manager
-
-### 3. Smart Status Indicators & Native Styling
-* **Dynamic Color Thresholds:** Text automatically shifts from **Mint Green** (`< 65%`), to **Warm Amber** (`65% – 84%`), to **Soft Red** (`>= 85%`) based on real-time memory load.
-* **Windows 11 DWM Integration:** Uses native Desktop Window Manager (`dwmapi.dll`) attributes for smooth rounded corners and a subtle hairline border.
-* **ASCII-Safe Encoding:** Built purely with standard ASCII characters to prevent PowerShell parser/encoding errors across all Windows locales.
+An ultra-lightweight, native floating system resource monitor for **Windows 11**. Built purely with PowerShell and native Windows APIs (`kernel32.dll`, `dwmapi.dll`, & `psapi.dll`), it delivers an instant, always-on-top resource readout in the bottom-right corner without third-party apps, background services, or disk I/O overhead.
 
 ---
 
-### Controls Cheat Sheet (Trackpad & Mouse Friendly)
+## ✨ Features
 
-| Action | Trigger |
+* **Zero-Lag Native Engine:** Uses `kernel32.dll` (`GlobalMemoryStatusEx`) and single-pass .NET process enumeration for sub-millisecond reads and instant dropdown expansion.
+* **Ultra-Lightweight Footprint:** Runs purely in-memory with **~15 MB RAM**, **0.0% idle CPU**, and **zero disk reads/writes** after launch.
+* **Two Distinct Display Modes:**
+  * **Glass Pill Mode (Default):** Translucent dark slate background (`#18181B`) with Windows 11 native rounded corners, hairline border, and customizable opacity (`100%`, `85%`, `65%`, `45%`).
+  * **Text-Only High-Contrast Mode:** Strips away the background and border completely, switching to bold **Electric Cyan** (`#00E5FF`), **Electric Orange** (`#FF6B00`), and **Neon Crimson** (`#FF0055`) text designed to remain sharp over both bright white documents and dark wallpapers.
+* **Instant Click-to-Expand Top Processes:** Left-click (or tap) to immediately reveal the **Top 3 RAM** (and optionally **Top 3 CPU**) consumers. Process enumeration only runs while expanded.
+* **One-Click RAM Trimming:** Flush stale cached working-set memory from background apps via `Trim Unused RAM` (`psapi.dll`).
+* **100% Trackpad & Laptop Compliant:** Every feature is accessible via standard single-tap (`Left-Click`) and two-finger tap (`Right-Click`) menus.
+
+---
+
+## 📂 Project Structure
+
+```text
+win-resources-widget/
+├── RAM_Monitor.ps1          # Core Windows Forms + Native Win32 widget script
+├── Launch_RAM_Widget.vbs    # Silent wrapper to launch without a flashing console window
+└── README.md                # Documentation
+```
+
+---
+
+## 🚀 Setup & Installation
+
+### 1. Manual Launch (Silent)
+Double-click `Launch_RAM_Widget.vbs` to start the widget silently in the bottom-right corner of your screen.
+
+*(For terminal debugging:)*
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\RAM_Monitor.ps1
+```
+
+### 2. Run Automatically at Startup (Zero Console Flash)
+1. Press **`Win + R`**, type `shell:startup`, and press **Enter**.
+2. Create a shortcut to `Launch_RAM_Widget.vbs` (or copy the `.vbs` file directly) into the open **Startup** folder.
+
+---
+
+## 🎮 Controls Cheat Sheet
+
+| Action | Laptop Trackpad / Mouse Trigger |
 | :--- | :--- |
-| **Expand / Collapse Top Processes** | `Left-Click` (or single trackpad tap) on the widget |
-| **Toggle `RAM | CPU` Dual View** | `Right-Click` (two-finger tap) -> **`Show CPU Load`** *(also supports `Middle-Click`)* |
-| **Trim Unused Cached RAM** | `Right-Click` -> **`Trim Unused RAM`** |
-| **Adjust Opacity / Close Widget** | `Right-Click` menu (active settings show a checkmark) |
+| **Expand / Collapse Top 3 Apps** | `Left-Click` (single tap) on the widget |
+| **Free Unused Cached Memory** | `Right-Click` (two-finger tap) → **`Trim Unused RAM`** |
+| **Toggle `RAM \| CPU` Dual View** | `Right-Click` → **`Show CPU Load`** *(also supports `Middle-Click`)* |
+| **Switch to Frameless Neon Text** | `Right-Click` → **`Text-Only (No Background)`** |
+| **Adjust Pill Transparency** | `Right-Click` → **`Opacity`** → Select **100%**, **85%**, **65%**, or **45%** |
+| **Exit Widget** | `Right-Click` → **`Close Widget`** |
 
+---
+
+## ⚙️ Technical Notes
+
+* **Stateless by Design:** Settings reset to lightweight defaults on reboot to eliminate config file parsing and SSD I/O.
+* **ASCII-Safe Source:** Written exclusively with standard ASCII characters to guarantee compatibility across all Windows locales and PowerShell 5.1 encodings.
+* **Customizing Screen Offset:** Adjust the `- 10` pixel offsets on the `$form.Location` line inside `RAM_Monitor.ps1` to nudge the widget closer to or further from the screen edges.
