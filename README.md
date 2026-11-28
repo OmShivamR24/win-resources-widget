@@ -1,5 +1,6 @@
 # 🖥️ Win-Resources-Widget
 
+*My primary goal is to create a resource widget as lightweight as possible.*
 An ultra-lightweight, native floating system resource monitor for **Windows 11**. Built purely with PowerShell and native Windows APIs (`kernel32.dll`, `dwmapi.dll`, & `psapi.dll`), it delivers an instant, always-on-top resource readout in the bottom-right corner without third-party apps, background services, or disk I/O overhead.
 
 ---

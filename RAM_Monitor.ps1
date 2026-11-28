@@ -1,6 +1,6 @@
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
-# Native Windows APIs: DWM corners, PSAPI RAM trim, and ultra-fast Kernel32 memory status
+# Native Windows APIs: DWM corners, PSAPI RAM trim, and Kernel32 memory status
 $winApi = Add-Type -MemberDefinition @'
 [DllImport("dwmapi.dll")]
 public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -34,64 +34,74 @@ $script:savedOpacity = 0.85
 $script:statusMsg = $null
 $script:memStat = New-Object Win32.Native+MEMORYSTATUSEX
 
-$form = New-Object Windows.Forms.Form -Property @{
+# 1. Hit-Box & Background Form (Catches 100% of clicks across the entire box)
+$bgForm = New-Object Windows.Forms.Form -Property @{
     FormBorderStyle = 'None'
     TopMost = $true
     BackColor = '#18181B'
     Opacity = 0.85
     StartPosition = 'Manual'
-    AutoSize = $true
-    AutoSizeMode = 'GrowAndShrink'
-    MinimumSize = New-Object Drawing.Size(0, 0)
     ShowInTaskbar = $false
+    Cursor = [Windows.Forms.Cursors]::Hand
 }
 
-$form.Add_HandleCreated({
+$bgForm.Add_HandleCreated({
     $pref = 2 # DWMWCP_ROUND
-    [Win32.Native]::DwmSetWindowAttribute($form.Handle, 33, [ref]$pref, 4)
+    [Win32.Native]::DwmSetWindowAttribute($bgForm.Handle, 33, [ref]$pref, 4)
 })
 
-# Hairline border (hidden automatically in Text-Only mode)
-$form.Add_Paint({
+$bgForm.Add_Paint({
     if (-not $script:textOnly) {
-        $pen = New-Object Drawing.Pen([Drawing.Color]::FromArgb(75, 255, 255, 255), 1)
-        $_.Graphics.DrawRectangle($pen, 0, 0, $form.Width - 1, $form.Height - 1)
+        $pen = New-Object Drawing.Pen([Drawing.Color]::FromArgb(80, 255, 255, 255), 1)
+        $_.Graphics.DrawRectangle($pen, 0, 0, $bgForm.Width - 1, $bgForm.Height - 1)
     }
 })
 
-$panel = New-Object Windows.Forms.FlowLayoutPanel -Property @{
-    FlowDirection = 'TopDown'
-    AutoSize = $true
-    AutoSizeMode = 'GrowAndShrink'
-    WrapContents = $false
-    Margin = New-Object Windows.Forms.Padding(0)
-    Padding = New-Object Windows.Forms.Padding(8, 5, 8, 5)
-}
-$form.Controls.Add($panel)
-
-$fontNormal = New-Object Drawing.Font('Cascadia Mono', 8.5, [Drawing.FontStyle]::Regular)
-$fontBold   = New-Object Drawing.Font('Cascadia Mono', 9.0, [Drawing.FontStyle]::Bold)
-
-$mainLabel = New-Object Windows.Forms.Label -Property @{
-    ForeColor = '#34D399'
-    Font = $fontNormal
-    AutoSize = $true
-    Margin = New-Object Windows.Forms.Padding(0)
+# 2. Crisp Text Overlay Form (Always 100% opaque, sharp anti-aliased text)
+$textForm = New-Object Windows.Forms.Form -Property @{
+    FormBorderStyle = 'None'
+    TopMost = $true
+    BackColor = '#010101'
+    TransparencyKey = '#010101'
+    Opacity = 1.0
+    StartPosition = 'Manual'
+    ShowInTaskbar = $false
     Cursor = [Windows.Forms.Cursors]::Hand
+    Owner = $bgForm
 }
-$panel.Controls.Add($mainLabel)
 
-$procLabel = New-Object Windows.Forms.Label -Property @{
-    ForeColor = '#D4D4D8'
-    Font = New-Object Drawing.Font('Cascadia Mono', 8, [Drawing.FontStyle]::Regular)
-    AutoSize = $true
-    Visible = $false
-    Margin = New-Object Windows.Forms.Padding(0, 4, 0, 0)
-    Cursor = [Windows.Forms.Cursors]::Hand
-}
-$panel.Controls.Add($procLabel)
+# Enable double-buffering on textForm to eliminate flicker
+$propInfo = [Windows.Forms.Control].GetProperty('DoubleBuffered', [Reflection.BindingFlags]'Instance,NonPublic')
+$propInfo.SetValue($textForm, $true, $null)
 
-# Fast single-pass process aggregator for instant expansion
+$script:mainText = ""
+$script:procText = ""
+$script:mainColor = [Drawing.ColorTranslator]::FromHtml('#34D399')
+$script:procColor = [Drawing.ColorTranslator]::FromHtml('#E4E4E7')
+
+$fontMainPill = New-Object Drawing.Font('Cascadia Mono', 8.5, [Drawing.FontStyle]::Regular)
+$fontMainBold = New-Object Drawing.Font('Cascadia Mono', 9.0, [Drawing.FontStyle]::Bold)
+$fontProc     = New-Object Drawing.Font('Cascadia Mono', 8.0, [Drawing.FontStyle]::Regular)
+$fontProcBold = New-Object Drawing.Font('Cascadia Mono', 8.0, [Drawing.FontStyle]::Bold)
+
+# Custom sharp GDI+ painter
+$textForm.Add_Paint({
+    $g = $_.Graphics
+    $g.TextRenderingHint = [Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+
+    $fMain = if ($script:textOnly) { $fontMainBold } else { $fontMainPill }
+    $fProc = if ($script:textOnly) { $fontProcBold } else { $fontProc }
+
+    $brushMain = New-Object Drawing.SolidBrush($script:mainColor)
+    $g.DrawString($script:mainText, $fMain, $brushMain, 8, 5)
+
+    if ($script:expanded -and $script:procText) {
+        $mainH = $g.MeasureString($script:mainText, $fMain).Height
+        $brushProc = New-Object Drawing.SolidBrush($script:procColor)
+        $g.DrawString($script:procText, $fProc, $brushProc, 8, (5 + $mainH + 3))
+    }
+})
+
 function Get-TopProcesses {
     $ramMap = @{}
     $cpuMap = @{}
@@ -124,7 +134,6 @@ function Get-TopProcesses {
     return ($lines -join "`n")
 }
 
-# Core UI update & positioning function
 $updateUI = {
     [Win32.Native]::GlobalMemoryStatusEx($script:memStat) | Out-Null
     $tot  = [math]::Round($script:memStat.ullTotalPhys / 1GB, 1)
@@ -133,21 +142,23 @@ $updateUI = {
     $pct  = $script:memStat.dwMemoryLoad
 
     if ($script:statusMsg) {
-        $mainLabel.ForeColor = '#38BDF8'
-        $mainLabel.Text = $script:statusMsg
+        $script:mainColor = [Drawing.ColorTranslator]::FromHtml('#0284C7')
+        $script:mainText  = $script:statusMsg
         $script:statusMsg = $null
     } else {
         if ($script:textOnly) {
-            # Ultra-sharp neon colors visible on both dark & white backgrounds
-            if ($pct -ge 85) { $mainLabel.ForeColor = '#FF0055' }      # Vivid Neon Crimson
-            elseif ($pct -ge 65) { $mainLabel.ForeColor = '#FF6B00' }  # Vivid Electric Orange
-            else { $mainLabel.ForeColor = '#00E5FF' }                  # Razor-Sharp Electric Cyan
-            $procLabel.ForeColor = '#00E5FF'
+            # High-saturation punchy colors visible on both white & dark backgrounds
+            if ($pct -ge 85)     { $hex = '#E11D48' } # Vivid Crimson Red
+            elseif ($pct -ge 65) { $hex = '#D97706' } # Deep Saturated Amber-Orange
+            else                 { $hex = '#0066FF' } # Electric Cobalt Blue
+            $script:mainColor = [Drawing.ColorTranslator]::FromHtml($hex)
+            $script:procColor = [Drawing.ColorTranslator]::FromHtml('#1E293B')
         } else {
-            if ($pct -ge 85) { $mainLabel.ForeColor = '#F87171' }
-            elseif ($pct -ge 65) { $mainLabel.ForeColor = '#FBBF24' }
-            else { $mainLabel.ForeColor = '#34D399' }
-            $procLabel.ForeColor = '#D4D4D8'
+            if ($pct -ge 85)     { $hex = '#F87171' }
+            elseif ($pct -ge 65) { $hex = '#FBBF24' }
+            else                 { $hex = '#34D399' }
+            $script:mainColor = [Drawing.ColorTranslator]::FromHtml($hex)
+            $script:procColor = [Drawing.ColorTranslator]::FromHtml('#E4E4E7')
         }
 
         $arrow = if ($script:expanded) { 'v' } else { '^' }
@@ -155,30 +166,52 @@ $updateUI = {
 
         if ($script:showCpu) {
             $cpuLoad = [math]::Round((Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average, 0)
-            $mainLabel.Text = "[$arrow] $ramText | CPU $cpuLoad%"
+            $script:mainText = "[$arrow] $ramText | CPU $cpuLoad%"
         } else {
-            $mainLabel.Text = "[$arrow] $ramText"
+            $script:mainText = "[$arrow] $ramText"
         }
     }
 
     if ($script:expanded) {
-        $procLabel.Text = Get-TopProcesses
-        $procLabel.Visible = $true
+        $script:procText = Get-TopProcesses
     } else {
-        $procLabel.Visible = $false
+        $script:procText = ""
     }
 
-    $form.PerformLayout()
+    # Measure exact text dimensions and size both synced windows identically
+    $g = $textForm.CreateGraphics()
+    $fMain = if ($script:textOnly) { $fontMainBold } else { $fontMainPill }
+    $fProc = if ($script:textOnly) { $fontProcBold } else { $fontProc }
+
+    $mainSize = $g.MeasureString($script:mainText, $fMain)
+    $w = [math]::Ceiling($mainSize.Width) + 16
+    $h = [math]::Ceiling($mainSize.Height) + 10
+
+    if ($script:expanded -and $script:procText) {
+        $procSize = $g.MeasureString($script:procText, $fProc)
+        $w = [math]::Max($w, [math]::Ceiling($procSize.Width) + 16)
+        $h += [math]::Ceiling($procSize.Height) + 4
+    }
+    $g.Dispose()
+
     $area = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-    $form.Location = New-Object Drawing.Point(($area.Right - $form.Width - 10), ($area.Bottom - $form.Height - 10))
+    $loc = New-Object Drawing.Point(($area.Right - $w - 10), ($area.Bottom - $h - 10))
+    $sz  = New-Object Drawing.Size($w, $h)
+
+    $bgForm.Size = $sz
+    $bgForm.Location = $loc
+    $textForm.Size = $sz
+    $textForm.Location = $loc
+
+    $bgForm.Invalidate()
+    $textForm.Invalidate()
 }
 
-# Clean Right-Click Context Menu
+# Right-Click Context Menu
 $menu = New-Object Windows.Forms.ContextMenuStrip
 $menu.BackColor = '#27272A'
 $menu.ForeColor = 'White'
 
-# 1. Trim RAM
 $trimItem = $menu.Items.Add('Trim Unused RAM')
 $trimItem.Add_Click({
     [Win32.Native]::GlobalMemoryStatusEx($script:memStat) | Out-Null
@@ -194,7 +227,6 @@ $trimItem.Add_Click({
     & $updateUI
 })
 
-# 2. Show CPU Load
 $cpuItem = New-Object Windows.Forms.ToolStripMenuItem('Show CPU Load')
 $cpuItem.CheckOnClick = $true
 $cpuItem.Add_Click({
@@ -203,31 +235,22 @@ $cpuItem.Add_Click({
 })
 $menu.Items.Add($cpuItem) | Out-Null
 
-# 3. Text-Only Mode (No Background)
 $textOnlyItem = New-Object Windows.Forms.ToolStripMenuItem('Text-Only (No Background)')
 $textOnlyItem.CheckOnClick = $true
 $textOnlyItem.Add_Click({
     $script:textOnly = $textOnlyItem.Checked
     if ($script:textOnly) {
-        $script:savedOpacity = $form.Opacity
-        $form.BackColor = '#010101'
-        $form.TransparencyKey = '#010101'
-        $form.Opacity = 1.0
-        $mainLabel.Font = $fontBold
-        $procLabel.Font = $fontBold
+        $script:savedOpacity = $bgForm.Opacity
+        # Keep 3% opacity on bgForm so the entire box still catches 100% of clicks!
+        $bgForm.Opacity = 0.03
     } else {
-        $form.TransparencyKey = [Drawing.Color]::Empty
-        $form.BackColor = '#18181B'
-        $form.Opacity = $script:savedOpacity
-        $mainLabel.Font = $fontNormal
-        $procLabel.Font = $fontNormal
+        $bgForm.Opacity = $script:savedOpacity
     }
-    $form.Invalidate()
     & $updateUI
 })
 $menu.Items.Add($textOnlyItem) | Out-Null
 
-# 4. Single-Row Nested Opacity Submenu
+# Nested Opacity Submenu
 $opacityParent = New-Object Windows.Forms.ToolStripMenuItem('Opacity')
 $opLevels = @(
     @{ Name = '100% (Solid)'; Val = 1.0 },
@@ -241,24 +264,24 @@ foreach ($lvl in $opLevels) {
     $subItem.Tag = $lvl.Val
     if ($lvl.Val -eq 0.85) { $subItem.Checked = $true }
     $subItem.Add_Click({
-        $script:savedOpacity = $this.Tag
-        if (-not $script:textOnly) { $form.Opacity = $this.Tag }
-        foreach ($oi in $opItems) { $oi.Checked = ($oi.Tag -eq $this.Tag) }
-    })
-    $opItems += $subItem
-    $opacityParent.DropDownItems.Add($subItem) | Out-Null
+$script:savedOpacity = $this.Tag
+if (-not $script:textOnly) { $bgForm.Opacity = $this.Tag }
+foreach ($oi in $opItems) { $oi.Checked = ($oi.Tag -eq $this.Tag) }
+})
+$opItems += $subItem
+$opacityParent.DropDownItems.Add($subItem) | Out-Null
 }
 $menu.Items.Add($opacityParent) | Out-Null
-
 $menu.Items.Add('-') | Out-Null
 $closeItem = $menu.Items.Add('Close Widget')
-$closeItem.Add_Click({ $form.Close() })
+$closeItem.Add_Click({
+$textForm.Close()
+$bgForm.Close()
+})
+$bgForm.ContextMenuStrip = $menu
+$textForm.ContextMenuStrip = $menu
 
-$form.ContextMenuStrip = $menu
-$mainLabel.ContextMenuStrip = $menu
-$procLabel.ContextMenuStrip = $menu
-
-# Mouse click handler: Left = Expand/Collapse, Middle = CPU toggle
+# Attach click handler to BOTH forms so every single pixel responds instantly
 $handleClicks = {
     if ($_.Button -eq 'Left') {
         $script:expanded = -not $script:expanded
@@ -269,12 +292,11 @@ $handleClicks = {
         & $updateUI
     }
 }
-$mainLabel.Add_MouseClick($handleClicks)
-$procLabel.Add_MouseClick($handleClicks)
-
+$bgForm.Add_MouseClick($handleClicks)
+$textForm.Add_MouseClick($handleClicks)
 $timer = New-Object Windows.Forms.Timer -Property @{ Interval = 2000 }
 $timer.Add_Tick($updateUI)
-
 & $updateUI
 $timer.Start()
-$form.ShowDialog()
+$textForm.Show()
+[Windows.Forms.Application]::Run($bgForm)
