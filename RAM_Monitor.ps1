@@ -7,6 +7,9 @@ public struct POINT { public int x; public int y; }
 [StructLayout(LayoutKind.Sequential)]
 public struct SIZE { public int cx; public int cy; }
 
+[StructLayout(LayoutKind.Sequential)]
+public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
+
 [StructLayout(LayoutKind.Sequential, Pack = 1)]
 public struct BLENDFUNCTION {
     public byte BlendOp;
@@ -15,13 +18,27 @@ public struct BLENDFUNCTION {
     public byte AlphaFormat;
 }
 
+public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+[DllImport("user32.dll")]
+public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+[DllImport("user32.dll")]
+public static extern bool IsWindowVisible(IntPtr hWnd);
+
+[DllImport("user32.dll")]
+public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+
+[DllImport("user32.dll")]
+public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
 [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
 public static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref POINT pptDst, ref SIZE psize, IntPtr hdcSrc, ref POINT pprSrc, int crKey, ref BLENDFUNCTION pblend, int dwFlags);
 
 [DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
 public static extern IntPtr GetDC(IntPtr hWnd);
 
-[DllImport("user32.dll", ExactSpelling = true)]
+[DllImport("user32.dll", ExactSpelling = true, SetLastError = true)]
 public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
 
 [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
@@ -30,7 +47,7 @@ public static extern IntPtr CreateCompatibleDC(IntPtr hDC);
 [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
 public static extern bool DeleteDC(IntPtr hdc);
 
-[DllImport("gdi32.dll", ExactSpelling = true)]
+[DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
 public static extern IntPtr SelectObject(IntPtr hDC, IntPtr hObject);
 
 [DllImport("gdi32.dll", ExactSpelling = true, SetLastError = true)]
@@ -38,6 +55,9 @@ public static extern bool DeleteObject(IntPtr hObject);
 
 [DllImport("psapi.dll")]
 public static extern bool EmptyWorkingSet(IntPtr hProcess);
+
+[DllImport("kernel32.dll", SetLastError = true)]
+public static extern uint SetThreadExecutionState(uint esFlags);
 
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
 public class MEMORYSTATUSEX {
@@ -58,14 +78,6 @@ public class MEMORYSTATUSEX {
 public static extern bool GlobalMemoryStatusEx([In, Out] MEMORYSTATUSEX lpBuffer);
 '@ -Name 'Native' -Namespace 'Win32' -PassThru
 
-$script:expanded = $false
-$script:showCpu = $false
-$script:textOnly = $false
-$script:bgAlpha = 215
-$script:statusMsg = $null
-$script:memStat = New-Object Win32.Native+MEMORYSTATUSEX
-
-# Custom Layered Form (Supports true 32-bit per-pixel alpha transparency)
 $formCode = @'
 using System;
 using System.Windows.Forms;
@@ -78,7 +90,7 @@ public class LayeredForm : Form {
     protected override CreateParams CreateParams {
         get {
             CreateParams cp = base.CreateParams;
-            cp.ExStyle |= 0x00080000; // WS_EX_LAYERED
+            cp.ExStyle |= 0x00080000;
             return cp;
         }
     }
@@ -86,13 +98,55 @@ public class LayeredForm : Form {
 '@
 Add-Type -TypeDefinition $formCode -ReferencedAssemblies System.Windows.Forms
 
-$form = New-Object LayeredForm
-$form.Cursor = [Windows.Forms.Cursors]::Hand
+function Get-CooperativeVerticalPosition([IntPtr]$selfHandle, [int]$w, [int]$h) {
+    $area = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    $obstacles = New-Object System.Collections.Generic.List[Drawing.Rectangle]
 
-$fontMainPill = New-Object Drawing.Font('Cascadia Mono', 9.0, [Drawing.FontStyle]::Regular)
-$fontMainBold = New-Object Drawing.Font('Cascadia Mono', 9.5, [Drawing.FontStyle]::Bold)
-$fontProc     = New-Object Drawing.Font('Cascadia Mono', 8.2, [Drawing.FontStyle]::Regular)
-$fontProcBold = New-Object Drawing.Font('Cascadia Mono', 8.5, [Drawing.FontStyle]::Bold)
+    $callback = [Win32.Native+EnumWindowsProc]{
+        param($hwnd, $lparam)
+        if ($hwnd -ne $selfHandle -and [Win32.Native]::IsWindowVisible($hwnd)) {
+            $exStyle = [Win32.Native]::GetWindowLong($hwnd, -20)
+            if (($exStyle -band 0x00000008) -ne 0) {
+                $r = New-Object Win32.Native+RECT
+                if ([Win32.Native]::GetWindowRect($hwnd, [ref]$r)) {
+                    $ow = $r.Right - $r.Left
+                    $oh = $r.Bottom - $r.Top
+                    if ($ow -gt 10 -and $ow -lt ($area.Width * 0.75) -and $oh -gt 10 -and $oh -lt ($area.Height * 0.75)) {
+                        $obstacles.Add((New-Object Drawing.Rectangle($r.Left, $r.Top, $ow, $oh)))
+                    }
+                }
+            }
+        }
+        return $true
+    }
+    [Win32.Native]::EnumWindows($callback, [IntPtr]::Zero) | Out-Null
+
+    $sorted = $obstacles | Sort-Object -Property Bottom -Descending
+    $x = $area.Right - $w - 10
+    $y = $area.Bottom - $h - 10
+    $gap = 6
+
+    $moved = $true
+    $guard = 0
+    while ($moved -and $guard -lt 25) {
+        $moved = $false
+        $guard++
+        $candidate = New-Object Drawing.Rectangle($x, $y, $w, $h)
+        foreach ($obs in $sorted) {
+            if ($candidate.IntersectsWith($obs)) {
+                $y = $obs.Top - $h - $gap
+                $moved = $true
+                break
+            }
+        }
+    }
+
+    if ($y -lt ($area.Top + 10)) {
+        $y = $area.Bottom - $h - 10
+        $x = $area.Right - $w - 280
+    }
+    return (New-Object Drawing.Point($x, $y))
+}
 
 function New-RoundedRectPath([Drawing.Rectangle]$rect, [int]$radius) {
     $path = New-Object Drawing.Drawing2D.GraphicsPath
@@ -105,39 +159,7 @@ function New-RoundedRectPath([Drawing.Rectangle]$rect, [int]$radius) {
     return $path
 }
 
-function Get-TopProcesses {
-    $ramMap = @{}
-    $cpuMap = @{}
-    foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
-        $name = $p.ProcessName
-        $ramMap[$name] += $p.WorkingSet64
-        if ($script:showCpu) {
-            try { $cpuMap[$name] += $p.TotalProcessorTime.TotalSeconds } catch {}
-        }
-    }
-
-    $lines = @("---------------------------------")
-    $lines += "TOP RAM:"
-    $topRam = $ramMap.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 3
-    foreach ($item in $topRam) {
-        $mb = [math]::Round($item.Value / 1MB, 0)
-        $n = if ($item.Key.Length -gt 16) { $item.Key.Substring(0, 13) + '...' } else { $item.Key.PadRight(16) }
-        $lines += " $n $mb MB"
-    }
-
-    if ($script:showCpu) {
-        $lines += "TOP CPU (Total Secs):"
-        $topCpu = $cpuMap.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 3
-        foreach ($item in $topCpu) {
-            $sec = [math]::Round($item.Value, 1)
-            $n = if ($item.Key.Length -gt 16) { $item.Key.Substring(0, 13) + '...' } else { $item.Key.PadRight(16) }
-            $lines += " $n ${sec}s"
-        }
-    }
-    return ($lines -join "`n")
-}
-
-function Set-LayeredBitmap([Drawing.Bitmap]$bmp, [int]$x, [int]$y) {
+function Set-LayeredBitmap([IntPtr]$hwnd, [Drawing.Bitmap]$bmp, [int]$x, [int]$y) {
     $screenDc = [Win32.Native]::GetDC([IntPtr]::Zero)
     $memDc = [Win32.Native]::CreateCompatibleDC($screenDc)
     $hBitmap = $bmp.GetHbitmap([Drawing.Color]::FromArgb(0))
@@ -161,13 +183,109 @@ function Set-LayeredBitmap([Drawing.Bitmap]$bmp, [int]$x, [int]$y) {
     $blend.SourceConstantAlpha = 255
     $blend.AlphaFormat = 1
 
-    [Win32.Native]::UpdateLayeredWindow($form.Handle, $screenDc, [ref]$topPos, [ref]$size, $memDc, [ref]$pointSource, 0, [ref]$blend, 2) | Out-Null
+    [Win32.Native]::UpdateLayeredWindow($hwnd, $screenDc, [ref]$topPos, [ref]$size, $memDc, [ref]$pointSource, 0, [ref]$blend, 2) | Out-Null
 
     [Win32.Native]::SelectObject($memDc, $oldBitmap) | Out-Null
     [Win32.Native]::DeleteObject($hBitmap) | Out-Null
     [Win32.Native]::DeleteDC($memDc) | Out-Null
     [Win32.Native]::ReleaseDC([IntPtr]::Zero, $screenDc) | Out-Null
 }
+
+$script:expanded = $false
+$script:showCpu  = $false
+$script:showNet  = $true
+$script:textOnly = $false
+$script:bgAlpha  = 215
+$script:statusMsg = $null
+$script:memStat  = New-Object Win32.Native+MEMORYSTATUSEX
+
+$script:lastRx = 0
+$script:lastTx = 0
+$script:lastNetTime = [DateTime]::UtcNow
+$script:pingObj = New-Object System.Net.NetworkInformation.Ping
+
+function Get-NetStats {
+    $rx = 0
+    $tx = 0
+    foreach ($nic in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        if ($nic.OperationalStatus -eq 'Up' -and $nic.NetworkInterfaceType -ne 'Loopback') {
+            $stats = $nic.GetIPv4Statistics()
+            $rx += $stats.BytesReceived
+            $tx += $stats.BytesSent
+        }
+    }
+    $now = [DateTime]::UtcNow
+    $sec = ($now - $script:lastNetTime).TotalSeconds
+    if ($script:lastRx -eq 0 -or $sec -le 0) {
+        $script:lastRx = $rx
+        $script:lastTx = $tx
+        $script:lastNetTime = $now
+        return @{ Down = "0 KB/s"; Up = "0 KB/s" }
+    }
+    $dRate = ($rx - $script:lastRx) / $sec
+    $uRate = ($tx - $script:lastTx) / $sec
+    $script:lastRx = $rx
+    $script:lastTx = $tx
+    $script:lastNetTime = $now
+
+    $dStr = if ($dRate -ge 1MB) { "{0:N1} MB/s" -f ($dRate / 1MB) } else { "{0:N0} KB/s" -f ($dRate / 1KB) }
+    $uStr = if ($uRate -ge 1MB) { "{0:N1} MB/s" -f ($uRate / 1MB) } else { "{0:N0} KB/s" -f ($uRate / 1KB) }
+    return @{ Down = $dStr; Up = $uStr }
+}
+
+function Get-ExpandedDetails {
+    $ramMap = @{}
+    $cpuMap = @{}
+    foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
+        $name = $p.ProcessName
+        $ramMap[$name] += $p.WorkingSet64
+        if ($script:showCpu) {
+            try { $cpuMap[$name] += $p.TotalProcessorTime.TotalSeconds } catch {}
+        }
+    }
+
+    $lines = @("-----------------------------------")
+    $lines += "TOP RAM:"
+    $topRam = $ramMap.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 3
+    foreach ($item in $topRam) {
+        $mb = [math]::Round($item.Value / 1MB, 0)
+        $n = if ($item.Key.Length -gt 16) { $item.Key.Substring(0, 13) + '...' } else { $item.Key.PadRight(16) }
+        $lines += " $n $mb MB"
+    }
+
+    if ($script:showCpu) {
+        $lines += "TOP CPU (Total Secs):"
+        $topCpu = $cpuMap.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 3
+        foreach ($item in $topCpu) {
+            $sec = [math]::Round($item.Value, 1)
+            $n = if ($item.Key.Length -gt 16) { $item.Key.Substring(0, 13) + '...' } else { $item.Key.PadRight(16) }
+            $lines += " $n ${sec}s"
+        }
+    }
+
+    if ($script:showNet) {
+        $lines += "NETWORK:"
+        try {
+            $reply = $script:pingObj.Send('8.8.8.8', 350)
+            $pingStr = if ($reply.Status -eq 'Success') { "$($reply.RoundtripTime) ms" } else { "Timeout" }
+        } catch {
+            $pingStr = "Offline"
+        }
+        $ipObj = [System.Net.Dns]::GetHostAddresses([System.Net.Dns]::GetHostName()) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1
+        $ip = if ($ipObj) { $ipObj.IPAddressToString } else { "N/A" }
+        $lines += " Ping (8.8.8.8)   $pingStr"
+        $lines += " Local IPv4       $ip"
+    }
+    return ($lines -join "`n")
+}
+
+$form = New-Object LayeredForm
+$form.Cursor = [Windows.Forms.Cursors]::Hand
+
+$fontMainPill = New-Object Drawing.Font('Cascadia Mono', 9.0, [Drawing.FontStyle]::Regular)
+$fontMainBold = New-Object Drawing.Font('Cascadia Mono', 9.5, [Drawing.FontStyle]::Bold)
+$fontProc     = New-Object Drawing.Font('Cascadia Mono', 8.2, [Drawing.FontStyle]::Regular)
+$fontProcBold = New-Object Drawing.Font('Cascadia Mono', 8.5, [Drawing.FontStyle]::Bold)
 
 $updateUI = {
     [Win32.Native]::GlobalMemoryStatusEx($script:memStat) | Out-Null
@@ -182,9 +300,9 @@ $updateUI = {
         $mainColor = [Drawing.Color]::FromArgb(255, 56, 189, 248)
     } else {
         if ($script:textOnly) {
-            if ($pct -ge 85)     { $mainColor = [Drawing.Color]::FromArgb(255, 255, 42, 109) } # Neon Coral-Red
-            elseif ($pct -ge 65) { $mainColor = [Drawing.Color]::FromArgb(255, 255, 183, 3) }  # Vivid Gold-Amber
-            else                 { $mainColor = [Drawing.Color]::FromArgb(255, 0, 240, 255) }  # Electric Cyan
+            if ($pct -ge 85)     { $mainColor = [Drawing.Color]::FromArgb(255, 255, 42, 109) }
+            elseif ($pct -ge 65) { $mainColor = [Drawing.Color]::FromArgb(255, 255, 183, 3) }
+            else                 { $mainColor = [Drawing.Color]::FromArgb(255, 0, 240, 255) }
             $procColor = [Drawing.Color]::FromArgb(255, 248, 250, 252)
         } else {
             if ($pct -ge 85)     { $mainColor = [Drawing.Color]::FromArgb(255, 248, 113, 113) }
@@ -194,17 +312,20 @@ $updateUI = {
         }
 
         $arrow = if ($script:expanded) { 'v' } else { '^' }
-        $ramText = "RAM $used/$tot GB ($free GB)"
+        $parts = @("RAM $used/$tot GB ($free GB)")
 
         if ($script:showCpu) {
             $cpuLoad = [math]::Round((Get-CimInstance Win32_Processor | Measure-Object -Property LoadPercentage -Average).Average, 0)
-            $mainText = "[$arrow] $ramText | CPU $cpuLoad%"
-        } else {
-            $mainText = "[$arrow] $ramText"
+            $parts += "CPU $cpuLoad%"
         }
+        if ($script:showNet) {
+            $net = Get-NetStats
+            $parts += "DL $($net.Down) | UL $($net.Up)"
+        }
+        $mainText = "[$arrow] " + ($parts -join " | ")
     }
 
-    $procText = if ($script:expanded) { Get-TopProcesses } else { "" }
+    $procText = if ($script:expanded) { Get-ExpandedDetails } else { "" }
 
     $fMain = if ($script:textOnly) { $fontMainBold } else { $fontMainPill }
     $fProc = if ($script:textOnly) { $fontProcBold } else { $fontProc }
@@ -232,9 +353,19 @@ $updateUI = {
     $path = New-RoundedRectPath $rect 8
 
     if ($script:textOnly) {
-        # Invisible 2% alpha fill catches 100% of clicks across the entire box!
         $hitBrush = New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb(5, 0, 0, 0))
         $g.FillPath($hitBrush, $path)
+        $shadowBrush = New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb(215, 10, 10, 15))
+        foreach ($dx in @(-1, 0, 1)) {
+            foreach ($dy in @(-1, 0, 1)) {
+                if ($dx -ne 0 -or $dy -ne 0) {
+                    $g.DrawString($mainText, $fMain, $shadowBrush, (10 + $dx), (6 + $dy))
+                    if ($script:expanded -and $procText) {
+                        $g.DrawString($procText, $fProc, $shadowBrush, (10 + $dx), (6 + $mainSize.Height + 2 + $dy))
+                    }
+                }
+            }
+        }
     } else {
         $bgBrush = New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb($script:bgAlpha, 24, 24, 27))
         $g.FillPath($bgBrush, $path)
@@ -242,90 +373,92 @@ $updateUI = {
         $g.DrawPath($borderPen, $path)
     }
 
-    if ($script:textOnly) {
-        # Crisp dark contrast halo so neon text pops on both white and black screens
-        $shadowBrush = New-Object Drawing.SolidBrush([Drawing.Color]::FromArgb(215, 10, 10, 15))
-        foreach ($dx in @(-1, 0, 1)) {
-foreach ($dy in @(-1, 0, 1)) {
-if ($dx -ne 0 -or $dy -ne 0) {
-$g.DrawString($mainText, $fMain, $shadowBrush, (10 + $dx), (6 + $dy))
-if ($script:expanded -and $procText) {
-$g.DrawString($procText, $fProc, $shadowBrush, (10 + $dx), (6 + $mainSize.Height + 2 + $dy))
+    $brushMain = New-Object Drawing.SolidBrush($mainColor)
+    $g.DrawString($mainText, $fMain, $brushMain, 10, 6)
+
+    if ($script:expanded -and $procText) {
+        $brushProc = New-Object Drawing.SolidBrush($procColor)
+        $g.DrawString($procText, $fProc, $brushProc, 10, (6 + $mainSize.Height + 2))
+    }
+    $g.Dispose()
+
+    $pos = Get-CooperativeVerticalPosition $form.Handle $w $h
+    $form.Size = New-Object Drawing.Size($w, $h)
+    $form.Location = $pos
+    Set-LayeredBitmap $form.Handle $bmp $pos.X $pos.Y
+    $bmp.Dispose()
 }
-}
-}
-}
-}
-$brushMain = New-Object Drawing.SolidBrush($mainColor)
-$g.DrawString($mainText, $fMain, $brushMain, 10, 6)
-if ($script:expanded -and $procText) {
-$brushProc = New-Object Drawing.SolidBrush($procColor)
-$g.DrawString($procText, $fProc, $brushProc, 10, (6 + $mainSize.Height + 2))
-}
-$g.Dispose()
-$area = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-$x = $area.Right - $w - 10
-$y = $area.Bottom - $h - 10
-$form.Size = New-Object Drawing.Size($w, $h)
-$form.Location = New-Object Drawing.Point($x, $y)
-Set-LayeredBitmap $bmp $x $y
-$bmp.Dispose()
-}
+
 $menu = New-Object Windows.Forms.ContextMenuStrip
 $menu.BackColor = '#27272A'
 $menu.ForeColor = 'White'
+
 $trimItem = $menu.Items.Add('Trim Unused RAM')
 $trimItem.Add_Click({
-[Win32.Native]::GlobalMemoryStatusEx($script:memStat) | Out-Null
-$before = $script:memStat.ullAvailPhys
-foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
-try { [Win32.Native]::EmptyWorkingSet($p.Handle) | Out-Null } catch {}
-}
-Start-Sleep -Milliseconds 150
-[Win32.Native]::GlobalMemoryStatusEx($script:memStat) | Out-Null
-$after = $script:memStat.ullAvailPhys
-$freedMB = [math]::Max(0, [math]::Round(($after - $before) / 1MB, 0))
-$script:statusMsg = "[*] Trimmed! Freed ~$freedMB MB"
-& $updateUI
+    [Win32.Native]::GlobalMemoryStatusEx($script:memStat) | Out-Null
+    $before = $script:memStat.ullAvailPhys
+    foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
+        try { [Win32.Native]::EmptyWorkingSet($p.Handle) | Out-Null } catch {}
+    }
+    Start-Sleep -Milliseconds 150
+    [Win32.Native]::GlobalMemoryStatusEx($script:memStat) | Out-Null
+    $after = $script:memStat.ullAvailPhys
+    $freedMB = [math]::Max(0, [math]::Round(($after - $before) / 1MB, 0))
+    $script:statusMsg = "[*] Trimmed! Freed ~$freedMB MB"
+    & $updateUI
 })
+
 $cpuItem = New-Object Windows.Forms.ToolStripMenuItem('Show CPU Load')
 $cpuItem.CheckOnClick = $true
 $cpuItem.Add_Click({
-$script:showCpu = $cpuItem.Checked
-& $updateUI
+    $script:showCpu = $cpuItem.Checked
+    & $updateUI
 })
 $menu.Items.Add($cpuItem) | Out-Null
+
+$netItem = New-Object Windows.Forms.ToolStripMenuItem('Show Network Speed')
+$netItem.CheckOnClick = $true
+$netItem.Checked = $true
+$netItem.Add_Click({
+    $script:showNet = $netItem.Checked
+    & $updateUI
+})
+$menu.Items.Add($netItem) | Out-Null
+
 $textOnlyItem = New-Object Windows.Forms.ToolStripMenuItem('Text-Only (No Background)')
 $textOnlyItem.CheckOnClick = $true
 $textOnlyItem.Add_Click({
-$script:textOnly = $textOnlyItem.Checked
-& $updateUI
+    $script:textOnly = $textOnlyItem.Checked
+    & $updateUI
 })
 $menu.Items.Add($textOnlyItem) | Out-Null
+
 $opacityParent = New-Object Windows.Forms.ToolStripMenuItem('Opacity')
 $opLevels = @(
-@{ Name = '100% (Solid)'; Val = 255 },
-@{ Name = '85% (Balanced)'; Val = 215 },
-@{ Name = '65% (Glass)'; Val = 165 },
-@{ Name = '45% (Ghost)'; Val = 115 }
+    @{ Name = '100% (Solid)'; Val = 255 },
+    @{ Name = '85% (Balanced)'; Val = 215 },
+    @{ Name = '65% (Glass)'; Val = 165 },
+    @{ Name = '45% (Ghost)'; Val = 115 }
 )
 $opItems = @()
 foreach ($lvl in $opLevels) {
-$subItem = New-Object Windows.Forms.ToolStripMenuItem($lvl.Name)
-$subItem.Tag = $lvl.Val
-if ($lvl.Val -eq 215) { $subItem.Checked = $true }
-$subItem.Add_Click({
-$script:bgAlpha = $this.Tag
-foreach ($oi in $opItems) { $oi.Checked = ($oi.Tag -eq $this.Tag) }
-& $updateUI
-})
-$opItems += $subItem
-$opacityParent.DropDownItems.Add($subItem) | Out-Null
+    $subItem = New-Object Windows.Forms.ToolStripMenuItem($lvl.Name)
+    $subItem.Tag = $lvl.Val
+    if ($lvl.Val -eq 215) { $subItem.Checked = $true }
+    $subItem.Add_Click({
+        $script:bgAlpha = $this.Tag
+        foreach ($oi in $opItems) { $oi.Checked = ($oi.Tag -eq $this.Tag) }
+        & $updateUI
+    })
+    $opItems += $subItem
+    $opacityParent.DropDownItems.Add($subItem) | Out-Null
 }
 $menu.Items.Add($opacityParent) | Out-Null
+
 $menu.Items.Add('-') | Out-Null
 $closeItem = $menu.Items.Add('Close Widget')
 $closeItem.Add_Click({ $form.Close() })
+
 $form.ContextMenuStrip = $menu
 $form.Add_MouseClick({
     if ($_.Button -eq 'Left') {
@@ -337,6 +470,7 @@ $form.Add_MouseClick({
         & $updateUI
     }
 })
+
 $timer = New-Object Windows.Forms.Timer -Property @{ Interval = 2000 }
 $timer.Add_Tick($updateUI)
 $form.Add_Shown({ & $updateUI })

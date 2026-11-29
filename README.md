@@ -1,6 +1,16 @@
+## Part of the Win-Widgets Cooperative Suite
+*My primary goal is to create a resource widget as lightweight as possible.*
+
+All widgets in this suite share the **Win32 Spatial Cooperative Stacking Engine** (`EnumWindows` + `GetWindowRect`), allowing them to run simultaneously and stack vertically in the bottom-right corner without overlapping each other or third-party desktop overlays.
+
+| Widget | Purpose | Footprint | Repository |
+| :--- | :--- | :--- | :--- |
+| **Win-Resources-Widget** | Live RAM, CPU, Network Speed (`DL/UL`), Ping & Top Processes | ~15 MB RAM | [View Repo](https://github.com) |
+| **Win-Stay-Awake-Widget** | One-tap Caffeine toggle (`SetThreadExecutionState`) to prevent sleep/dimming | ~12 MB RAM | [View Repo](https://github.com) |
+| **Win-Pomodoro-Widget** | Minimalist `25:00` Focus & `5m/15m` Break countdown timer pill | ~12 MB RAM | [View Repo](https://github.com) |
+
 # 🖥️ Win-Resources-Widget
 
-*My primary goal is to create a resource widget as lightweight as possible.*
 An ultra-lightweight, native floating system resource monitor for **Windows 11**. Built purely with PowerShell and native Windows Win32 APIs (`user32.dll`, `gdi32.dll`, `kernel32.dll`, & `psapi.dll`), it delivers an instant, always-on-top resource readout in the bottom-right corner with zero third-party dependencies, background services, or disk I/O overhead.
 
 ---
