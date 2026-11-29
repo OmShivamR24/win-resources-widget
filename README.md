@@ -27,6 +27,12 @@ An ultra-lightweight, native floating system resource monitor for **Windows 11**
 * **One-Click RAM Trimming:** Flush stale cached working-set memory from background apps via `Trim Unused RAM` (`psapi.dll`).
 * **100% Trackpad & Laptop Compliant:** Every action is accessible via standard single-tap (`Left-Click`) and two-finger tap (`Right-Click`) menus.
 
+Smart Auto-Trim RAM Engine
+* **Configurable Automatic Trimming (`Right-Click` -> `Auto-Trim RAM`):** Keeps memory usage in check without manual intervention using two independent triggers:
+  * **High-Load Threshold Trigger:** Automatically flushes stale working-set memory (`psapi.dll` `EmptyWorkingSet`) when system RAM reaches **`>= 85%`** *(Recommended)* or **`>= 90%`**, protected by a **60-second cooldown** to prevent trim-and-reload loops.
+  * **Periodic Interval Trigger:** Optionally trims unused cached memory on a fixed schedule (**Every 5, 15, 30, or 60 mins**).
+* **Performance-Safe Design:** Disabled by default to preserve Windows' native standby cache; threshold-only mode avoids unnecessary SSD pagefile writes and active-app micro-stutters.
+
 ---
 
 ## 📂 Project Structure
