@@ -5,9 +5,9 @@ All widgets in this suite share the **Win32 Spatial Cooperative Stacking Engine*
 
 | Widget | Purpose | Footprint | Repository |
 | :--- | :--- | :--- | :--- |
-| **Win-Resources-Widget** | Live RAM, CPU, Network Speed (`DL/UL`), Ping & Top Processes | ~15 MB RAM | [View Repo](https://github.com) |
-| **Win-Stay-Awake-Widget** | One-tap Caffeine toggle (`SetThreadExecutionState`) to prevent sleep/dimming | ~12 MB RAM | [View Repo](https://github.com) |
-| **Win-Pomodoro-Widget** | Minimalist `25:00` Focus & `5m/15m` Break countdown timer pill | ~12 MB RAM | [View Repo](https://github.com) |
+| **Win-Resources-Widget** | Live RAM, CPU, Network Speed (`DL/UL`), Ping & Top Processes | ~15 MB RAM | [View Repo](https://github.com/OmShivamR24/win-resources-widget) |
+| **Win-Stay-Awake-Widget** | One-tap Caffeine toggle (`SetThreadExecutionState`) to prevent sleep/dimming | ~12 MB RAM | [View Repo](https://github.com/OmShivamR24/stay-awake-widget) |
+| **Win-Pomodoro-Widget** | Minimalist `25:00` Focus & `5m/15m` Break countdown timer pill | ~12 MB RAM | [View Repo](https://github.com/OmShivamR24/focus-widget) |
 
 # 🖥️ Win-Resources-Widget
 
